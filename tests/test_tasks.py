@@ -223,6 +223,60 @@ def test_page_catching_up_resolves_pending_and_adopts_the_owner_task():
     assert [t["notes"] for t in L["tasks"]].count("^g7h8") == 1 and len(L["tasks"]) == 4
 
 
+def edited(*edit):
+    """A synced list, then the owner's edits filed; the page still holds the old lines (PAGE)."""
+    s, lid = synced()
+    for f in edit:
+        f(s.api, lid, s.api.by_notes(lid, "^a1b2"))
+    settle(s)
+    return s, lid, s.st["projects"]["project-x"]
+
+
+def task(s, lid, notes):
+    return next((t for t in s.api.store[lid]["tasks"] if t["notes"] == notes), None)
+
+
+def drop(api, lid, tid):
+    api.store[lid]["tasks"] = [t for t in api.store[lid]["tasks"] if t["id"] != tid]
+
+
+def test_a_tick_stays_while_the_page_catches_up():
+    s, lid, p = edited(lambda api, lid, tid: api.tick(lid, tid))
+    s.gh.pages["project-x"] = PAGE.replace("## Log", "- [ ] Another action ^z9z9\n\n## Log")   # changed, tick not in it yet
+    s.tick()
+    assert task(s, lid, "^a1b2")["status"] == "completed" and task(s, lid, "^z9z9") and len(p["pending"]) == 1
+    s.gh.pages["project-x"] = PAGE.replace("- [ ] Send the recap", "- [x] Send the recap")
+    s.tick()
+    assert task(s, lid, "^a1b2")["status"] == "completed" and p["pending"] == {}
+    assert len([x for x, _ in s.gh.puts if x.startswith("inbox/")]) == 1   # and nothing was filed twice
+
+
+def test_a_reword_and_a_tick_on_one_task_both_stay():
+    s, lid, p = edited(lambda api, lid, tid: api.tick(lid, tid), lambda api, lid, tid: api.reword(lid, tid, "Send the summary"))
+    s.tick()
+    t = task(s, lid, "^a1b2")
+    assert (t["title"], t["status"]) == ("Send the summary", "completed") and len(p["pending"]) == 2
+
+
+def test_a_deleted_task_does_not_come_back_while_the_page_catches_up():
+    s, lid, p = edited(drop)
+    s.tick()
+    assert task(s, lid, "^a1b2") is None and len(p["pending"]) == 1
+    s.gh.pages["project-x"] = PAGE.replace("- [ ] Send the recap to the partner ^a1b2\n", "")
+    s.tick()
+    assert task(s, lid, "^a1b2") is None and p["pending"] == {}
+
+
+def test_an_edit_the_page_never_takes_gives_way_to_the_page():
+    s, lid, p = edited(lambda api, lid, tid: api.tick(lid, tid))
+    s.gh.inbox.clear()
+    s.tick()                                           # capture processed, page unchanged: the clock starts
+    for v in p["pending"].values():
+        v["left_inbox"] -= tk.PENDING_TTL + 1
+    s.tick()
+    assert task(s, lid, "^a1b2")["status"] == "needsAction" and p["pending"] == {}
+
+
 def test_page_reword_patches_by_id_and_removal_deletes():
     s, lid = after_page_reword()
     L = s.api.store[lid]
