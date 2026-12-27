@@ -92,6 +92,8 @@ self_numbers = []                  # optional: your own phone numbers; a voip.ms
 
 [tasks]                            # when modules.tasks = true
 token_file = "tasks-token.json"
+transport = "rest"                 # "rest" = Tasks API; "mcp" = Google's MCP server (5,000 requests a day, tick_s 150 or
+                                   # more; an action removed from its page is ticked off, not deleted)
 prefix = "📁 "                      # list title prefix
 tick_s = 60                        # seconds between ticks; (1 + active projects) calls per tick, 50k/day quota
 settle_s = 45                      # a list must be unchanged this long before its edits are filed

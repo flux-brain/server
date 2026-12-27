@@ -16,7 +16,8 @@ into the task's `notes` field, so the mapping task <-> action survives a reword 
 Quota: the Tasks API allows 50,000 calls a day per Cloud project. Each tick lists the task lists once and the tasks
 of each active project once, so with P active projects and a tick of T seconds the daily use is about
 (1 + P) * 86400 / T; the default T = 60 keeps 25 projects near 37,000. Paused and done projects are renamed once
-and not polled. Raise `tick_s` if the log reports 403 quota errors.
+and not polled. Raise `tick_s` if the log reports 403 quota errors. `[tasks] transport = "mcp"` goes through
+Google's MCP server instead (lib.tasksmcp: 5,000 requests a day, one poll for all lists, no deletions).
 
 Token: `$FLUX_HOME/tasks-token.json`, written once by `flux-tasks-auth` (flux_brain.lib.google), read only (access
 token refreshed in memory). State: `$FLUX_HOME/state/tasks-state.json`. Captures, not direct page edits: the routine is the only
@@ -36,6 +37,7 @@ from .lib.github import GitHub, session
 from .lib.google import GoogleToken, consent_main
 from .lib.secrets import SECRET_PATTERNS
 from .lib.state import load_json, save_json
+from .lib.tasksmcp import McpTasksApi
 
 TASKS = "https://tasks.googleapis.com/tasks/v1"
 SCOPE = "https://www.googleapis.com/auth/tasks"
@@ -194,6 +196,9 @@ def checklist_capture(slug, page, list_id, events, owner):
 # ---------- Google Tasks ----------
 class TasksApi:
     """Thin client. The token file is read once; the access token is refreshed in memory per process (lib.google)."""
+    # What lib.tasksmcp cannot do (2026-12-27); the sync asks before deleting or ordering completed tasks.
+    can_delete = True
+    orders_completed = True
 
     def __init__(self, s, token_path=None):
         self.s = s
@@ -301,7 +306,11 @@ class Sync:
         self.st.setdefault("projects", {})
         self.s = session()
         self.gh = GitHub()
-        self.api = TasksApi(self.s)
+        if CFG.tasks_transport == "mcp":
+            known = sum(len(p.get("snapshot") or {}) for p in self.st["projects"].values())
+            self.api = McpTasksApi(self.s, CFG.tasks_token_file, known=known)
+        else:
+            self.api = TasksApi(self.s)
         self._lists = None
 
     def list_by_title(self):
@@ -347,18 +356,35 @@ class Sync:
             else:
                 tid = self.api.create_task(lid, text, f"^{aid}" if aid else "", done, previous=prev)["id"]
             used.add(tid)
-            order.append(tid)
-            prev = tid
+            if self.api.orders_completed or not done:
+                order.append(tid)
+                prev = tid
         for tid, v in cur.items():
             if tid not in used and norm(v["t"]) not in pending_new:
-                self.api.delete_task(lid, tid)   # gone from the page (the page is the source of truth)
+                # gone from the page (the page is the source of truth)
+                if self.api.can_delete:
+                    self.api.delete_task(lid, tid)
+                else:
+                    # No deletion without a person (lib.tasksmcp): tick it off and stop tracking it (2026-12-27).
+                    if not v["c"]:
+                        self.api.patch_task(lid, tid, status="completed")
+                    p.setdefault("retired", []).append(tid)
         # Reorder only when the EXISTING tasks are out of page order (new ones were inserted in place above).
-        if [t for t in cur if t in used] != [t for t in order if t in cur]:
+        if [t for t in cur if t in order] != [t for t in order if t in cur]:
             prev = None
             for tid in order:
                 self.api.move_task(lid, tid, previous=prev)
                 prev = tid
-        p["snapshot"] = snapshot(self.api.tasks(lid))
+        p["snapshot"] = self.current(p)
+
+    def current(self, p):
+        """The list's tasks now, without the ones `render` retired. A retired task the owner reopens counts again,
+        and so reads as a new action."""
+        cur = snapshot(self.api.tasks(p["list_id"]))
+        if p.get("retired"):
+            p["retired"] = [t for t in p["retired"] if t not in cur or cur[t]["c"]]   # reopened: tracked again for good
+        gone = set(p.get("retired") or [])
+        return {tid: v for tid, v in cur.items() if tid not in gone}
 
     def project(self, slug, entry, inbox):
         p = self.st["projects"].setdefault(slug, {})
@@ -380,7 +406,7 @@ class Sync:
         if p.get("marked"):
             self.api.rename_list(lid, CFG.tasks_prefix + page["title"])
             p.pop("marked")
-        cur = snapshot(self.api.tasks(lid))
+        cur = self.current(p)
         filed = False
         if not created and "snapshot" in p:
             events = diff_tasks(p["snapshot"], cur)
@@ -462,6 +488,8 @@ class Sync:
         tree = self.gh.tree()
         pages = {m.group(1): e for e in tree if e["type"] == "blob" for m in [PAGES.match(e["path"])] if m}
         inbox = {e["path"] for e in tree if e["path"].startswith("inbox/")}
+        if CFG.tasks_transport == "mcp":
+            self.api.refresh()   # one poll for every list; a failure ends the tick before anything is compared
         for slug, entry in sorted(pages.items()):
             self.project(slug, entry, inbox)
             save_json(state_file(), self.st)   # per project: a failure later in the tick keeps what was rendered

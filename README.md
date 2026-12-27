@@ -50,7 +50,7 @@ those two files; the code contains none.
 | Web page text (`[capture] web_links`) | shipped, off by default | outbound http(s) from the server; a private capture channel |
 | Gmail feed | shipped (`flux-gmail`, `flux-gmail-auth`) | Gmail API, scope gmail.modify; optional `[gmail] self_numbers` keeps test calls and SMS between your own numbers out of the vault |
 | Voicemail emails | shipped (part of `flux-gmail`, `[gmail] voicemail_from`), off by default | the Gmail token; transcribed, posted, archived |
-| Google Tasks checklists | shipped (`flux-tasks`, `flux-tasks-auth`) | Tasks API, scope tasks; also writes `tasks/links.md` (each open action's task link, for the briefings) |
+| Google Tasks checklists | shipped (`flux-tasks`, `flux-tasks-auth`) | Tasks API, scope tasks (or Google's Tasks MCP server, `transport = "mcp"`); also writes `tasks/links.md` (each open action's task link, for the briefings) |
 | Google Calendar day files | shipped (`flux-calendar`, `flux-calendar-auth`) | Calendar API, two read-only scopes (events, calendar list); event and video links included |
 | Drive watch | shipped (`flux-drive-watch`), off by default | a Drive token that can read the watched folders (drive.readonly) |
 | Weekly briefing by email (`[digest] weekly_email`) | shipped, off by default | the Gmail token; sent only to the token's own address |

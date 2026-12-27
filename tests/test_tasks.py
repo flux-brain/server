@@ -9,6 +9,7 @@ from flux_brain.config import CFG
 
 class FakeTasks:
     """Google Tasks in a dict: lists {id: {title, tasks: [task dicts in position order]}}. Records calls."""
+    can_delete = orders_completed = True   # as the REST client
 
     def __init__(self):
         self.store, self.calls, self.n = {}, [], 0
