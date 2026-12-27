@@ -198,6 +198,10 @@ class Config:
         self.gmail_voicemail_contacts_token_file = str(self.home / vct) if vct else ""
         self.tasks_token_file = str(self.home / g("tasks", "token_file", "tasks-token.json"))
         self.tasks_prefix = g("tasks", "prefix", "📁 ")
+        # "rest" (Tasks API) or "mcp" (Google's MCP server, lib.tasksmcp, 2026-12-27)
+        self.tasks_transport = g("tasks", "transport", "rest")
+        if self.tasks_transport not in ("rest", "mcp"):
+            raise SystemExit(f'flux.toml: [tasks] transport must be "rest" or "mcp", not {self.tasks_transport!r}')
         self.tasks_tick = int(g("tasks", "tick_s", 60))
         self.tasks_settle = int(g("tasks", "settle_s", 45))
         # Calendar module (2026-09-25): which calendars ("all", "selected" or a list of ids), the window, the time zone

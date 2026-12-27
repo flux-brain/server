@@ -134,6 +134,8 @@ in `#flux` and watch it react within 15 seconds.
   2. On a machine with a browser: `flux-tasks-auth client_secret.json` (scope `tasks` only). Copy
      `tasks-token.json` to the server if needed, owner `flux`, mode 600.
   3. `flux.toml`: `[modules] tasks = true`; optionally `[tasks] prefix`, `tick_s`, `settle_s`.
+     `transport = "mcp"` uses Google's Tasks MCP server instead of the Tasks API: enable `tasksmcp.googleapis.com` on
+     the project and set `tick_s` to 150 or more (5,000 requests a day). Removed actions are then ticked off, not deleted.
   4. `sudo cp systemd/flux-tasks.service /etc/systemd/system/ && sudo systemctl enable --now flux-tasks`
      (long-running; log in `$FLUX_HOME/logs/tasks.log`). One tick by hand first:
      `sudo -u flux FLUX_HOME=/var/lib/flux TASKS_ONCE=1 /var/lib/flux/venv/bin/flux-tasks`.
