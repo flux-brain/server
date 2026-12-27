@@ -148,6 +148,16 @@ def test_owner_edits_one_capture_then_page_catches_up(sync):
     assert titles(sync) == ["Read the term sheet, then reply to the lawyer", "Call the bank"]
 
 
+def test_a_tick_stays_while_the_page_catches_up_and_is_never_moved(sync):
+    """The server refuses to move a completed task or to place one after it, so the held tick must leave the order."""
+    sync.srv.complete_task(one(sync, "^a1b2")["id"])
+    settle(sync)
+    sync.gh.pages["project-x"] = PAGE.replace("## Log", "- [ ] Another action ^z9z9\n\n## Log")
+    sync.tick()
+    assert one(sync, "^a1b2")["completed"] and "uncomplete_task" not in sync.srv.calls
+    assert titles(sync) == ["Read the term sheet, then reply to the lawyer", "Another action"]
+
+
 def test_action_gone_from_the_page_is_ticked_off_once_and_forgotten(sync):
     gone = one(sync, "^e5f6")
     sync.gh.pages["project-x"] = PAGE3

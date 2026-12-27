@@ -129,17 +129,24 @@ def diff_tasks(old, cur):
 
 
 def resolve_pending(pending, page, inbox, t):
-    """Drop pending edits the page now reflects, or whose capture was processed long enough ago."""
+    """Drop pending edits the page now reflects, or whose capture was processed long enough ago. An edit that knows
+    its action's block id is judged by that line alone (2026-12-27): by text, a task both reworded and ticked read as
+    done at once, because the page never had the new words among its open actions."""
     open_t = {norm(a) for a, c, *_ in page["actions"] if not c}
     all_t = {norm(a) for a, _, *_ in page["actions"]}
+    by_id = {a[2]: a for a in page["actions"] if len(a) > 2 and a[2]}
     keep = {}
     for tid, v in pending.items():
         n = norm(v["text"])
+        line = by_id.get(v.get("aid"))
         resolved = {
             "done": n not in open_t, "done-new": n not in open_t, "reopened": n in open_t,
             "new": n in all_t, "removed": n not in all_t,
             "reworded": n in all_t or norm(v.get("old")) not in all_t,
         }.get(v["kind"], True)
+        if v.get("aid") and v["kind"] in ("done", "reopened", "reworded", "removed"):
+            resolved = line is None if v["kind"] == "removed" else line is None or {
+                "done": line[1], "reopened": not line[1], "reworded": norm(line[0]) != norm(v.get("old"))}[v["kind"]]
         if v["capture"] in inbox:
             v["left_inbox"] = None
         elif not v.get("left_inbox"):
@@ -336,14 +343,24 @@ class Sync:
         by_aid = {v["aid"]: tid for tid, v in cur.items() if v["aid"]}
         by_text = {norm(v["t"]): tid for tid, v in cur.items() if not v["aid"]}
         pending_new = {norm(v["text"]) for v in p.get("pending", {}).values() if v["kind"] in ("new", "done-new")}
+        # The owner's filed edits stay as they are until the page has them, or they expire (2026-12-27). Before, the
+        # render that follows a filing put the page's old state back: a ticked task came back open for minutes.
+        held = {(key.split()[0], v["kind"]) for key, v in p.get("pending", {}).items()}
+        removed = [v for v in p.get("pending", {}).values() if v["kind"] == "removed"]
+        removed_ids = {v["aid"] for v in removed if v.get("aid")}
+        removed_text = {norm(v["text"]) for v in removed if not v.get("aid")}
         used, order, prev = set(), [], None
         for text, done, aid in page["actions"]:
             tid = by_aid.get(aid) if aid else None
             if not tid and norm(text) in by_text:
                 tid = by_text.pop(norm(text))
+            if not tid and (aid in removed_ids if aid else norm(text) in removed_text):
+                continue   # the owner deleted it: do not bring it back while the page catches up
             if tid:
                 fields = {}
-                if cur[tid]["t"] != text:
+                if (tid, "done") in held or (tid, "reopened") in held:
+                    done = cur[tid]["c"]
+                if cur[tid]["t"] != text and (tid, "reworded") not in held:
                     fields["title"] = text
                 if cur[tid]["c"] != done:
                     fields["status"] = "completed" if done else "needsAction"
@@ -425,9 +442,13 @@ class Sync:
                 self.gh.put_file(path, checklist_capture(slug, page, lid, events, CFG.owner_name).encode(),
                                  f"tasks: {len(events)} list edit(s) on {slug}")
                 pending = p.setdefault("pending", {})
+                for key in [k for k in pending if k.split()[0] in {e["tid"] for e in events}]:
+                    del pending[key]   # a newer edit of the same task replaces the older one
                 for e in events:
-                    pending[e["tid"]] = {"kind": e["kind"], "text": e["text"], "old": e.get("old"),
-                                         "capture": path, "filed": time.time()}
+                    # one entry per edit: a task reworded AND ticked has two ("<tid>" and "<tid> <kind>")
+                    key = f"{e['tid']} {e['kind']}" if e["tid"] in pending else e["tid"]
+                    pending[key] = {"kind": e["kind"], "text": e["text"], "old": e.get("old"), "aid": e.get("action_id"),
+                                    "capture": path, "filed": time.time()}
                 p["snapshot"] = cur
                 p.pop("unsettled", None)
                 save_json(state_file(), self.st)
